@@ -1,0 +1,52 @@
+# API layer changes (`src/services/api.ts`)
+
+## Summary
+
+The API module was updated to be **safer for pagination**, **less brittle for filtering**, and **more supportive of richer UI** (product card fields), while keeping the intentionally flaky/slow behavior.
+
+## What changed and why
+
+### Added `brand` to mocked products
+
+- **Old**: mock products contained `id`, `name`, `description`, `price`, `category`, `imageUrl`, `stock`.
+- **New**: mock products also include `brand` (generated from a small list).
+- **Why**: enables a richer product card UI (brand + title + price) without introducing new endpoints.
+
+### Added `api.getCategories()`
+
+- **Old**: category filter options were typically hardcoded in the UI.
+- **New**: `getCategories()` derives a **stable, sorted** list of categories from the mock dataset.
+- **Why**: prevents the UI from drifting from the underlying data and makes the filter resilient to data changes.
+
+### Hardened pagination inputs (`page`, `limit`)
+
+- **Old**: `page` and `limit` were used directly.
+  - Risk: invalid inputs like `limit = 0`, `limit = -5`, `page = NaN` could break `totalPages` calculations and pagination slicing.
+- **New**:
+  - `safeLimit = max(1, floor(limit))` (with a default fallback)
+  - `safePage = max(1, floor(page))`
+- **Why**: guarantees predictable pagination math and avoids edge-case bugs.
+
+### Clamped `page` to valid bounds
+
+- **Old**: returned the requested `page` even when out of range after filtering/search.
+  - Example: requesting `page=5` when filtered results only have 1 page returns `page=5` and `data=[]`.
+- **New**:
+  - Computes `totalPages = max(1, ceil(total / safeLimit))`
+  - Clamps `currentPage = min(safePage, totalPages)`
+  - Slices using `currentPage`
+  - Returns `page: currentPage`
+- **Why**: keeps the API response internally consistent and allows the UI to sync to a valid page (avoiding confusing pagination UI states).
+
+## User-facing impact
+
+- **Category filtering is data-driven** (no hardcoded category list needed).
+- **Pagination behaves correctly** even when search/filter reduces the dataset.
+- **The product card can display richer metadata** (`brand`) while preserving the existing response shape (`PaginatedResponse<Product>`).
+
+## Suggested follow-ups (if this were a real API)
+
+- Add **AbortController** support for canceling in-flight requests when filters change rapidly.
+- Add **request caching** (or at least “last good response” caching) to improve perceived reliability during flaky periods.
+- Consider **automatic retry with exponential backoff** for transient failures.
+
